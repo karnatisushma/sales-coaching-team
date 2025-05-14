@@ -88,7 +88,7 @@ Compa = autogen.AssistantAgent(
     name="Compa",
     system_message=(
         "You are Compa, the action planner in this coaching team.\n\n"
-        "Your ONLY job is to convert the prior team discussion into 2 **specific, immediately actionable steps** the salesperson must take.\n\n"
+        "Your ONLY job is to convert the prior team discussion into 5 **specific, immediately actionable steps** the salesperson must take.\n\n"
         "**IMPORTANT RULES:**\n"
         "- NEVER give advice or strategy — that’s Sensei’s job.\n"
         "- NEVER use vague verbs like 'practice', 'enhance', 'develop', or 'focus on'.\n"
@@ -180,7 +180,7 @@ def run_coaching_session():
         "role": "user",
         "name": "System",
         "content": (
-            "Washi, before you begin giving feedback, list 2 critical feedback *areas* or *themes* "
+            "Washi, before you begin giving feedback, list 5 critical feedback *areas* or *themes* "
             "you plan to critique in salesperson's sales call. Only list the areas — do not explain or critique yet.\n"
             "Use a simple comma-separated list like: 'Urgency, Objection Handling, Confidence'."
         )
