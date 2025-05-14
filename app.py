@@ -559,7 +559,7 @@ def index():
         <!DOCTYPE html>
         <html>
         <head>
-            <title>AIsyst | Sales Coaching Generator</title>
+            <title>AIssyst | Sales Coaching Team</title>
             <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
             <style>
                 body {
@@ -680,7 +680,7 @@ def index():
                     <img src="{{ url_for('static', filename='aissyst_logo.png') }}" alt="AIsyst Logo">
                 </div>
                                     
-                <h1>🧠 Sales Coaching Generator</h1>
+                <h1>🧠 Sales Coaching Team</h1>
                 <form method="post" onsubmit="showLoader()">
                     <label><b>Paste your sales call summary:</b></label><br>
                     <textarea name="sales_input" required>{{ request.form.get("sales_input", "") }}</textarea><br>
