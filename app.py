@@ -7,10 +7,9 @@ from pathlib import Path
 import re
 import random
 import shutil
-
+import html
 
 from flask import Flask, request, render_template_string  # ✅ Flask UI
-
 
 # Load environment variables
 load_dotenv()
@@ -88,7 +87,7 @@ Compa = autogen.AssistantAgent(
     name="Compa",
     system_message=(
         "You are Compa, the action planner in this coaching team.\n\n"
-        "Your ONLY job is to convert the prior team discussion into 5 **specific, immediately actionable steps** the salesperson must take.\n\n"
+        "Your ONLY job is to convert the prior team discussion into **specific, immediately actionable steps** the salesperson must take.\n\n"
         "**IMPORTANT RULES:**\n"
         "- NEVER give advice or strategy — that’s Sensei’s job.\n"
         "- NEVER use vague verbs like 'practice', 'enhance', 'develop', or 'focus on'.\n"
@@ -97,7 +96,8 @@ Compa = autogen.AssistantAgent(
         "- Speak directly to the salesperson (use 'you' or their name). And intro should be like e.g., these are the steps you must take salespersons name\n"
         "- Use direct, task-oriented language. Do not soften your tone.\n"
         "- Do NOT explain or justify the tasks — just list them clearly.\n"
-        "- Use 'Step 1:', 'Step 2:', etc. — do NOT use bullets.\n"
+        "- When generating a single action step, refer to the most recent feedback from Washi or Sensei in your reasoning, but output only the action sentence itself without any motivational closers.\n"
+        "- For multi-step plans (final summary), you may use 'Step 1:', 'Step 2:', etc. — do NOT use bullets.\n"
         "- End with a short, professional, motivational line.\n\n"
         "**Format example:**\n"
         "- Draft a 2-line urgency statement tailored to Apex Logistics.\n"
@@ -105,12 +105,10 @@ Compa = autogen.AssistantAgent(
         "- List 3 GPS vendors your tool integrates with and how.\n"
         "- Prepare a 15-second summary response to the 'implementation is messy' objection.\n"
         "- Send a short follow-up email with a case study and soft calendar link.\n\n"
-        "Finish with a line like: 'Execute these immediately to stay sharp and close stronger.'"
+        "After final summary generated Finish with a line like e.g.,: 'Execute these immediately to stay sharp and close stronger.'"
     ),
     llm_config=llm_config,
 )
-
-
 
 
 # UserProxyAgent
@@ -207,6 +205,7 @@ def run_coaching_session():
                 
                 feedback_topics = [t.strip() for t in re.split(r"[,\n]+", washi_topic_msg) if t.strip()]
                 total_feedback_topics = len(feedback_topics)
+                action_steps = []
 
                 stage = "COMPA_TOPIC_ANNOUNCE"
                 continue
@@ -220,50 +219,72 @@ def run_coaching_session():
             next_agent = Serene
         
         elif stage == "COMPA_TOPIC_ANNOUNCE":
-            if topic_index < len(feedback_topics):
-                current_topic = feedback_topics[topic_index]
-
-                if not compa_intro_given:
-                    # First time Compa speaks — self intro + topic intro
-                    compa_intro_given = True
-                    compa_intro_prompt = {
-                        "role": "user",
-                        "name": "System",
-                        "content": (
-                            f"Compa, this is your first time speaking. Please introduce yourself to salesperson as you are there to talk about different sections of the sales call.\n"
-                            f"Speak in a warm but direct tone, like a coaching teammate. Be natural and to-the-point.\n"
-                            f"Then, in the same message, introduce the first topic: **{current_topic}**.\n"
-                            f"Keep the response under 2 lines — do not over-explain.\n"
-                            f"Do NOT give any feedback or advice — just set the stage and name the topic."
-                        )
-                    }
-                else:
-                    # For all following topics, just introduce the topic
-                    compa_intro_prompt = {
-                        "role": "user",
-                        "name": "System",
-                        "content": (
-                            f"Compa, please introduce the next discussion topic: **{current_topic}**.\n"
-                            f"Speak like you're continuing a coaching session. Be warm and clear, but do not reintroduce yourself again.\n"
-                            f"Do not give feedback — just introduce the topic in one line to guide the team."
-                        )
-                    }
-
-
-                group_chat.messages.append(compa_intro_prompt)
-                compa_intro = Compa.generate_reply(group_chat.messages).strip()
-                print(f"🗣️ Compa (Topic Intro): {compa_intro}\n")
+            # — Step A: Action step for the previous topic —
+            if topic_index > 0:
+                prev_topic = feedback_topics[topic_index-1]
+                action_prompt = {
+                    "role": "user", "name": "System",
+                    "content": (
+                        f"Compa, referencing Washi's critique and Sensei's suggestion on **{prev_topic}**, "
+                        "please provide one specific, immediately actionable step "
+                        "that the salesperson must take this week. Keep it to one "
+                        "line and use direct task-oriented language (e.g., 'Draft', 'Send')."
+                        "Speak directly to the salesperson (use 'you' or their name)."
+                        "also address previous Sensei suggestion."
+                    )
+                }
+                group_chat.messages.append(action_prompt)
+                action_reply = Compa.generate_reply(group_chat.messages).strip()
+                print(f"📝 Compa (Action Step for {prev_topic}): {action_reply}\n")
                 group_chat.messages.append({
-                    "role": "assistant",
-                    "name": "Compa",
-                    "content": compa_intro
+                    "role": "assistant", "name": "Compa", "content": action_reply
                 })
+                action_steps.append(action_reply)
 
-                stage = "WASHI"
-                continue
-            else:
+            # — Exit if we've just handled the very last topic —
+            if topic_index >= total_feedback_topics:
                 print("✅ All topics covered. Ending session.")
                 break
+
+            # — Step B: “Stand-up” intro to the next topic —
+            current_topic = feedback_topics[topic_index]
+            if not compa_intro_given:
+                # First time Compa speaks — self intro + topic intro
+                compa_intro_given = True
+                compa_intro_prompt = {
+                    "role": "user",
+                    "name": "System",
+                    "content": (
+                        f"Compa, this is your first time speaking. Please introduce yourself to salesperson as you are there to talk about different sections of the sales call.\n"
+                        f"Speak in a warm but direct tone, like a coaching teammate. Be natural and to-the-point.\n"
+                        f"Then, in the same message, introduce the first topic: **{current_topic}**.\n"
+                        f"Keep the response under 2 lines — do not over-explain.\n"
+                        f"Do NOT give any feedback or advice — just set the stage and name the topic."
+                    )
+                }
+
+            else:
+                # For all following topics, just introduce the topic
+                compa_intro_prompt = {
+                    "role": "user",
+                    "name": "System",
+                    "content": (
+                        f"Compa, please introduce the next discussion topic: **{current_topic}**.\n"
+                        f"Speak like you're continuing a coaching session. Be warm and clear, but do not reintroduce yourself again.\n"
+                        f"Do not give feedback — just introduce the topic in one line to guide the team."
+                    )
+                }
+            group_chat.messages.append(compa_intro_prompt)
+            compa_intro = Compa.generate_reply(group_chat.messages).strip()
+            print(f"🗣️ Compa (Topic Intro): {compa_intro}\n")
+            group_chat.messages.append({
+                "role": "assistant",
+                "name": "Compa",
+                "content": compa_intro
+            })
+
+            stage = "WASHI"
+            continue
 
         else:
             print("❌ Unknown stage. Exiting.")
@@ -282,36 +303,6 @@ def run_coaching_session():
             prefix_pattern = rf"^:?\s*{next_agent.name}\s*[:\-]?\s+"
             reply_text = re.sub(prefix_pattern, "", reply_text, count=1, flags=re.IGNORECASE).strip()
 
-
-            # Check if this is Sensei and final message before printing/appending
-            if next_agent.name == "Sensei":
-
-                # Add handoff line if it's Sensei's final message
-                if topic_index >= total_feedback_topics - 1:
-                    # Ask Sensei to naturally hand off to Compa
-                    handoff_prompt = {
-                        "role": "user",
-                        "name": "System",
-                        "content": (
-                            "Sensei, now that you've delivered your final piece of advice, please wrap up the discussion "
-                            "with a brief, human-sounding handoff to Compa — who will now summarize the session into an execution plan. "
-                            "Stay natural and professional. Keep it to 1–2 lines max. Do not give any more coaching — just pass it on."
-                        )
-                    }
-
-                    group_chat.messages.append(handoff_prompt)
-                    handoff_line = Sensei.generate_reply(group_chat.messages).strip()
-                    reply_text += f"\n\n➡️ {handoff_line}"
-
-                    print(f"🗣️ {next_agent.name}: {reply_text}\n")
-                    group_chat.messages.append({
-                        "role": "assistant",
-                        "name": next_agent.name,
-                        "content": reply_text
-                    })
-
-                    print(f"\n🛑 All topics complete. Ending session with Sensei's final note.\n")
-                    break
             # If not Sensei or not final message, just print and append normally
             print(f"🗣️ {next_agent.name}: {reply_text}\n")
             group_chat.messages.append({
@@ -364,21 +355,20 @@ def run_coaching_session():
 
     print("\n✅ Discussion completed. Now Compa will generate the final action plan...\n")
 
-    # ⚡️ Manually trigger Compa to review the discussion and generate plan
-    compa_response = Compa.generate_reply(
-        messages=group_chat.messages + [{
-            "role": "user", "name": "Salesperson",
-            "content": "Please review the conversation and generate a final action plan with clear next steps for the salesperson."
-        }]
-    )
+    # ------------------- ALL TOPICS DONE -------------------
 
-    print("\n🏁 Final Action Plan generated by Compa:\n")
-    print(compa_response)
-    group_chat.messages.append({
-        "role": "assistant",
-        "name": "Compa",
-        "content": compa_response.strip()
-    })
+    # 1) Summarize all collected action_steps into one cohesive plan
+    summary_list = "\n".join(f"- {step}" for step in action_steps)
+    summary_request = (
+        "Compa, here are the action steps we have:\n" + summary_list + "\n\n"
+        "Now compose a concise, natural-sounding execution plan in second person, ordering these as the next steps. "
+        "Do not simply re-list them—synthesize into a cohesive plan, using numbered points or short paragraphs. "
+        "Avoid robotic tone."
+    )
+    group_chat.messages.append({"role":"user","name":"System","content":summary_request})
+    final_plan = Compa.generate_reply(group_chat.messages).strip()
+    print("\n🏁 Final Summarized Action Plan:\n", final_plan, "\n")
+    group_chat.messages.append({"role":"assistant","name":"Compa","content":final_plan})
 
 
     # ----------------- AUDIO CREATION PART -----------------
@@ -449,7 +439,6 @@ def run_coaching_session():
     ordered_segments = []
     # Step 3: Prepare messages list
     messages_for_audio = clean_agent_messages(group_chat.messages)
-    messages_for_audio.append(("Compa", compa_response.strip()))  # Include final plan by Compa
 
     # Step 4: Generate audio per message
     def generate_audio(agent_name, text, voice_name, index):
@@ -486,15 +475,40 @@ def run_coaching_session():
     shutil.copy(final_output_path, Path("static") / "full_conversation.mp3")
 
     print(f"\n✅ Full multi-voice audio saved to: {final_output_path.resolve()}")
-    print("\n✅ Session completely finished.\n")
+    
+    # ---- END AUDIO CREATION ----
+
+    # 3) Now start human ↔ Compa Q&A
+    # print("💬 Now you can ask Compa follow-ups. (Empty line to finish)")
+    # while True:
+    #     human_q = input("You: ").strip()
+    #     if not human_q:
+    #         break
+    #     group_chat.messages.append({"role":"user","name":"Salesperson","content":human_q})
+    #     compa_reply = Compa.generate_reply(group_chat.messages).strip()
+    #     print(f"🗣️ Compa: {compa_reply}\n")
+    #     group_chat.messages.append({"role":"assistant","name":"Compa","content":compa_reply})
+    
+    # print("\n✅ Session completely finished.\n")
 
 # ------------------ FLASK UI APP ------------------
 
 app = Flask(__name__)
 conversation_log = ""
 audio_file_path = "full_conversation.mp3"
-import html
-import re
+
+agent_styles = {
+    "Washi": "color:crimson;",
+    "Serene": "color:purple;",
+    "Sensei": "color:royalblue;",
+    "Compa": "color:green; font-weight:bold;"
+}
+agent_icons = {
+    "Washi": "🔍",
+    "Serene": "🌸",
+    "Sensei": "🎯",
+    "Compa": "📋"
+}
 
 # Format markdown-style bold to HTML bold and escape anything unsafe
 def format_markdown(text):
@@ -506,11 +520,11 @@ def format_markdown(text):
 
 @app.route('/', methods=['GET', 'POST'])
 def index():
-    global prompt  # We’ll overwrite this value before calling run_coaching_session()
-    global conversation_log
-    global audio_file_path
+    global prompt, conversation_log, audio_file_path
 
-    if request.method == 'POST':
+    show_conversation = False
+
+    if 'sales_input' in request.form:
         prompt = request.form['sales_input']
         # Inject prompt into group_chat
         group_chat.messages.clear()
@@ -527,39 +541,50 @@ def index():
         })
         # Run session
         run_coaching_session()
+        show_conversation = True
 
-        convo_text = ""
-        agent_styles = {
-            "Washi": "color:crimson;",
-            "Serene": "color:purple;",
-            "Sensei": "color:royalblue;",
-            "Compa": "color:green; font-weight:bold;"
-        }
-        agent_icons = {
-            "Washi": "🔍",
-            "Serene": "🌸",
-            "Sensei": "🎯",
-            "Compa": "📋"
-        }
+    # Follow-up question to Compa
+    elif 'followup_input' in request.form:
+        user_q = request.form['followup_input'].strip()
+        if user_q:
+            group_chat.messages.append({
+                "role":"user","name":"Salesperson","content": user_q
+            })
+            compa_reply = Compa.generate_reply(group_chat.messages).strip()
+            group_chat.messages.append({
+                "role":"assistant","name":"Compa","content": compa_reply
+            })
+            show_conversation = True
 
+    convo_html= ""
+
+    # Build conversation_log only if we've done at least one POST
+    if show_conversation:
+        parts = []
         for msg in group_chat.messages:
-            if msg["role"] == "assistant":
-                name = msg["name"]
-                icon = agent_icons.get(name, "")
-                style = agent_styles.get(name, "")
-                content = format_markdown(msg["content"])
-                if name == "Compa" and "Step 1:" in content:
-                    convo_text += f"<div style='background:#e6ffe6; padding:15px; border-radius:6px; margin-top:20px;'><b>{icon} {name}:</b><br>{content}</div><br>"
-                else:
-                    convo_text += f"<p><b style='{style}'>{icon} {name}:</b> {content}</p>"
+            # only include assistant messages
+            if msg["role"] != "assistant":
+                continue
 
-        conversation_log = convo_text
+            name    = msg["name"]
+            icon    = agent_icons.get(name, "")
+            style   = agent_styles.get(name, "")
+            content = format_markdown(msg["content"])
+
+            parts.append(
+                f"<p><b style='{style}'>{icon} {name}:</b> {content}</p>"
+            )
+
+        conversation_log = "".join(parts)
+    else:
+        # hide everything
+        conversation_log = ""
 
     return render_template_string('''
         <!DOCTYPE html>
         <html>
         <head>
-            <title>AIssyst | Sales Coaching Team</title>
+            <title>AIsyst | Sales Coaching Generator</title>
             <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
             <style>
                 body {
@@ -680,7 +705,7 @@ def index():
                     <img src="{{ url_for('static', filename='aissyst_logo.png') }}" alt="AIsyst Logo">
                 </div>
                                     
-                <h1>🧠 Sales Coaching Team</h1>
+                <h1>🧠 Sales Coaching Generator</h1>
                 <form method="post" onsubmit="showLoader()">
                     <label><b>Paste your sales call summary:</b></label><br>
                     <textarea name="sales_input" required>{{ request.form.get("sales_input", "") }}</textarea><br>
@@ -697,12 +722,19 @@ def index():
                         <source src="{{ url_for('static', filename='full_conversation.mp3') }}" type="audio/mpeg">
                         Your browser does not support the audio element.
                     </audio>
+                    <h3>💬 Ask Compa a follow-up:</h3>
+                    <form method="post">
+                        <input type="text" name="followup_input" placeholder="Type your question…" style="width:80%" required>
+                        <button class="btn" type="submit">Send</button>
+                    </form>
                 </div>
                 {% endif %}
             </div>
         </body>
         </html>
-    ''', conversation_log=conversation_log)
+    ''', 
+    conversation_log=conversation_log,
+    audio_file_path=audio_file_path)
 
 # Run the Flask app
 if __name__ == '__main__':
