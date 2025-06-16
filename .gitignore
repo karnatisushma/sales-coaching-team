@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Environments
+.env
+.venv
+virtualenv/
+venv/
+ENV/
+env/
+
+# IDE / Editor
+.vscode/
+.idea/
+
+# Cache and runtime files
+.cache/
+audio_segments/
+full_conversation.mp3
+*.log
+
+# Static files that are generated
+/static/full_conversation.mp3
