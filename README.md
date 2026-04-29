@@ -37,8 +37,8 @@ The project uses the following Python libraries:
 
 1.  **Clone the repository:**
     ```bash
-    git clone <your-repository-url>
-    cd Business-Coaching-Team
+    git clone https://github.com/karnatisushma/sales-coaching-team.git
+    cd sales-coaching-team
     ```
 
 2.  **Create a virtual environment:**
